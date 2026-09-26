@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D打印报价计算器 · 安大航模实验室</title>
+<style>
+  :root { --bg:#0f1216; --card:#171c22; --line:#2a323c; --fg:#e8edf3; --muted:#93a1b1; --acc:#4da3ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--fg);
+         font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:18px; }
+  .wrap { display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:320px; flex:1; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input,select { width:100%; padding:9px 10px; background:#0d1117; color:var(--fg);
+                 border:1px solid var(--line); border-radius:8px; font-size:14px; }
+  .row { display:flex; gap:10px; }
+  .row > div { flex:1; }
+  button { width:100%; margin-top:14px; padding:11px; border:0; border-radius:8px;
+           background:var(--acc); color:#04121f; font-weight:700; font-size:15px; cursor:pointer; }
+  button.sec { background:#232c36; color:var(--fg); margin-top:8px; }
+  #out { white-space:pre-wrap; font-size:14px; }
+  .total { font-size:22px; font-weight:800; color:#7ee08a; margin:6px 0 10px; }
+  .hint { color:var(--muted); font-size:12px; margin-top:10px; }
+  textarea { width:100%; height:210px; background:#0d1117; color:var(--fg);
+             border:1px solid var(--line); border-radius:8px; padding:10px; font-size:13px; }
+</style>
+</head>
+<body>
+<h1>3D 打印报价计算器</h1>
+<div class="sub">安大航模实验室 · 单价见括号内标注</div>
+<div class="wrap">
+  <div class="card">
+    <label>材料</label>
+    <select id="mat">
+      <optgroup label="PLA">
+        <option value="PLA Basic">PLA Basic（0.084）</option>
+        <option value="PLA Matte">PLA Matte（0.105）</option>
+        <option value="PLA Silk">PLA Silk（0.122）</option>
+        <option value="PLA+">PLA+（0.140）</option>
+        <option value="PLA Metal">PLA Metal（0.173）</option>
+        <option value="PLA Wood">PLA Wood（0.173）</option>
+      </optgroup>
+      <optgroup label="PETG">
+        <option value="PETG Matte">PETG Matte（0.011）</option>
+        <option value="PETG Basic">PETG Basic（0.088）</option>
+        <option value="PETG+">PETG+（0.105）</option>
+        <option value="PETG-CF">PETG-CF（0.128）</option>
+        <option value="PETG 大理石">PETG 大理石（0.099）</option>
+        <option value="PETG-GF">PETG-GF（0.122）</option>
+        <option value="ASA+">ASA+（0.240）</option>
+      </optgroup>
+      <optgroup label="ABS">
+        <option value="ABS+">ABS+（0.140）</option>
+        <option value="ABS-CF">ABS-CF（0.312）</option>
+      </optgroup>
+    </select>
+    <div class="row">
+      <div><label>单件重量 g</label><input id="g" type="number" value="30" step="0.1" min="0"></div>
+      <div><label>数量</label><input id="n" type="number" value="1" step="1" min="1"></div>
+    </div>
+    <label>预计打印时长（小时，可留 0）</label>
+    <input id="h" type="number" value="0" step="0.5" min="0">
+    <label>附加项（拆支撑）</label>
+    <select id="post">
+      <option value="0">无</option>
+      <option value="0.5">拆支撑 +0.5</option>
+      <option value="1">复杂件拆支撑 +1</option>
+    </select>
+    <button onclick="calc()">计算报价</button>
+    <button class="sec" onclick="copyQuote()">复制报价单文本</button>
+    <div class="hint">规则：材料费+基础费5+附加；同款≥3件 −10%、≥5件 −15%、>10件 −20%；大而轻按机时 3 元/小时兜底；抹零到整元。</div>
+  </div>
+  <div class="card">
+    <label>计算结果</label>
+    <div class="total" id="tot">¥ —</div>
+    <div id="out"></div>
+  </div>
+</div>
+<div class="card" style="margin-top:18px">
+  <label>报价单文本（可直接粘贴发群/私聊）</label>
+  <textarea id="quote" readonly></textarea>
+</div>
+
+<script>
+// ====== 参数在这里改（单位：元/克）======
+const UNIT = {
+  'PLA Basic':0.084, 'PLA Matte':0.105, 'PLA Silk':0.122, 'PLA+':0.140, 'PLA Metal':0.173, 'PLA Wood':0.173,
+  'PETG Matte':0.011, 'PETG Basic':0.088, 'PETG+':0.105, 'PETG-CF':0.128, 'PETG 大理石':0.099, 'PETG-GF':0.122, 'ASA+':0.240,
+  'ABS+':0.140, 'ABS-CF':0.312
+};
+const BASE = 5;        // 基础服务费
+const MACHINE_H = 3;   // 机时兜底 元/小时
+// ==========================
+
+let lastQuote = '';
+
+function calc(){
+  const matName = document.getElementById('mat').value;
+  const price = UNIT[matName] || 0.084;
+  const g = parseFloat(document.getElementById('g').value) || 0;
+  const n = Math.max(1, parseInt(document.getElementById('n').value) || 1);
+  const hours = parseFloat(document.getElementById('h').value) || 0;
+  const post = parseFloat(document.getElementById('post').value) || 0;
+
+  const totalG = g * n;
+  const mat = totalG * price;
+  const subtotal = mat + BASE + post;
+
+  const rate = n > 10 ? 0.20 : n >= 5 ? 0.15 : n >= 3 ? 0.10 : 0;
+  const disc = subtotal * rate;
+
+  let total = subtotal - disc;
+  const machineFee = hours > 0 ? hours * MACHINE_H : 0;
+  const machineApplied = machineFee > total;
+  if (machineApplied) total = machineFee;
+  const rounded = Math.floor(total);
+
+  const lines = [];
+  lines.push(`${matName}｜总计 ${totalG.toFixed(1)}g（单件 ${g}g × ${n}）`);
+  lines.push(`材料费：${totalG.toFixed(1)} × ${price} = ¥${mat.toFixed(2)}`);
+  lines.push(`基础服务费：¥${BASE}`);
+  if (post) lines.push(`拆支撑：¥${post}`);
+  if (disc > 0) lines.push(`折扣（${(rate*100).toFixed(0)}%）：−¥${disc.toFixed(2)}`);
+  if (machineApplied) lines.push(`机时兜底（${hours}h × ¥${MACHINE_H}）：¥${machineFee.toFixed(2)}`);
+  lines.push(`应收：¥${rounded}`);
+
+  document.getElementById('tot').textContent = '¥' + rounded;
+  document.getElementById('out').textContent = lines.join('\n');
+
+  const d = new Date();
+  const p = v => String(v).padStart(2,'0');
+  const orderNo = `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-01`;
+  lastQuote =
+`📦 报价单（订单号 ${orderNo}）
+模型：{模型名}｜材料：${matName}｜重量：${totalG.toFixed(1)}g（切片/估算）
+数量：${n} 件
+———————————
+材料费 ${totalG.toFixed(1)}g × ¥${price} = ¥${mat.toFixed(2)}
+基础服务费 ¥${BASE}
+${post?`拆支撑 ¥${post}\n`:''}${disc>0?`折扣 −¥${disc.toFixed(2)}\n`:''}${machineApplied?`机时兜底 ¥${machineFee.toFixed(2)}\n`:''}———————————
+应收 ¥${rounded}
+报价 24h 有效 ✅`;
+  document.getElementById('quote').value = lastQuote;
+}
+
+function copyQuote(){
+  const t = document.getElementById('quote');
+  t.select();
+  document.execCommand('copy');
+  alert('报价单已复制，去微信粘贴吧 ✅');
+}
+
+calc();
+</script>
+</body>
+</html>
